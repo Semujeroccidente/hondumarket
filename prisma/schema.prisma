@@ -1,0 +1,335 @@
+// Esquema de base de datos para Hondumarket - Marketplace estilo eBay/Amazon
+// Mercado local para Honduras con compras, ventas y subastas
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// Modelo de Usuario - Maneja compradores, vendedores y administradores
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String
+  role      UserRole @default(USER)
+  avatar    String?
+  phone     String?
+  bio       String?
+  
+  // Dirección
+  address   Address?
+  
+  // Estadísticas del vendedor
+  rating    Float    @default(0)
+  totalSales Int     @default(0)
+  
+  // Relaciones
+  products  Product[]
+  orders    Order[]
+  reviews   Review[]
+  bids      Bid[]
+  sentMessages Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+  favorites Favorite[]
+  auctionsWon Auction[] @relation("AuctionWinner") // Subastas ganadas
+  notifications Notification[]
+
+  // Timestamps
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Perfil de dirección anidado
+model Address {
+  id       String  @id @default(cuid())
+  userId   String  @unique
+  street   String
+  city     String
+  state    String
+  zipCode  String?
+  country  String  @default("HN")
+  user     User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders   Order[] // Relación con pedidos
+}
+
+// Roles de usuario
+enum UserRole {
+  USER
+  SELLER
+  ADMIN
+}
+
+// Categorías de productos
+model Category {
+  id          String     @id @default(cuid())
+  name        String     @unique
+  description String?
+  icon        String?
+  parentId    String?
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  products    Product[]
+
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+}
+
+// Productos del marketplace
+model Product {
+  id          String       @id @default(cuid())
+  title       String
+  description String
+  price       Float
+  originalPrice Float?
+  categoryId  String
+  category    Category     @relation(fields: [categoryId], references: [id])
+  sellerId    String
+  seller      User         @relation(fields: [sellerId], references: [id])
+  images      ProductImage[]
+  condition   ProductCondition @default(NEW)
+  tags        String?      // Tags como string separado por comas
+  stock       Int          @default(1)
+  status      ProductStatus @default(ACTIVE)
+  views       Int          @default(0)
+  isAuction   Boolean      @default(false)
+  
+  // Para subastas
+  auction     Auction?
+  
+  // Relaciones
+  orderItems  OrderItem[]
+  reviews     Review[]
+  favorites   Favorite[]
+  
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+}
+
+// Imágenes de productos
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  alt       String?
+  position  Int     @default(0)
+  
+  createdAt DateTime @default(now())
+}
+
+// Estados de condición del producto
+enum ProductCondition {
+  NEW
+  USED
+  REFURBISHED
+}
+
+// Estados del producto
+enum ProductStatus {
+  ACTIVE
+  SOLD
+  INACTIVE
+  PENDING
+}
+
+// Sistema de subastas
+model Auction {
+  id           String    @id @default(cuid())
+  productId    String    @unique
+  product      Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  startingPrice Float
+  currentPrice  Float
+  reservePrice  Float?
+  endDate       DateTime
+  status        AuctionStatus @default(ACTIVE)
+  
+  // Pujas
+  bids          Bid[]
+  
+  // Ganador
+  winnerId      String?
+  winner        User?     @relation("AuctionWinner", fields: [winnerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+// Estados de subasta
+enum AuctionStatus {
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+// Pujas de subastas
+model Bid {
+  id        String   @id @default(cuid())
+  auctionId String
+  auction   Auction  @relation(fields: [auctionId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  amount    Float
+  bidTime   DateTime @default(now())
+}
+
+// Pedidos de compra
+model Order {
+  id            String      @id @default(cuid())
+  orderNumber   String      @unique
+  userId        String
+  user          User        @relation(fields: [userId], references: [id])
+  status        OrderStatus @default(PENDING)
+  totalAmount   Float
+  shippingCost  Float       @default(0)
+  
+  // Dirección de envío
+  shippingAddressId String?
+  shippingAddress Address?    @relation(fields: [shippingAddressId], references: [id])
+  
+  // Items del pedido
+  items         OrderItem[]
+  
+  // Método de pago
+  paymentMethod String
+  paymentStatus PaymentStatus @default(PENDING)
+  
+  // Seguimiento
+  trackingNumber String?
+  
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+}
+
+// Estados del pedido
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+// Estados de pago
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+// Items de un pedido
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  quantity  Int
+  price     Float
+  title     String  // Guardar título por si el producto cambia
+  image     String? // Guardar imagen principal
+}
+
+// Reseñas y valoraciones
+model Review {
+  id        String   @id @default(cuid())
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  rating    Int      // 1-5 estrellas
+  comment   String?
+  verified  Boolean  @default(false) // Si es compra verificada
+  
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@unique([productId, userId])
+}
+
+// Productos favoritos
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@unique([userId, productId])
+}
+
+// Sistema de mensajería interna
+model Message {
+  id         String       @id @default(cuid())
+  senderId   String
+  sender     User         @relation("SentMessages", fields: [senderId], references: [id])
+  receiverId String
+  receiver   User         @relation("ReceivedMessages", fields: [receiverId], references: [id])
+  subject    String
+  content    String
+  isRead     Boolean      @default(false)
+  type       MessageType @default(TEXT)
+  
+  // Para adjuntos
+  attachments MessageAttachment[]
+  
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+}
+
+// Tipos de mensaje
+enum MessageType {
+  TEXT
+  PRODUCT_INQUIRY
+  ORDER_UPDATE
+  AUCTION_END
+  SYSTEM
+}
+
+// Adjuntos de mensajes
+model MessageAttachment {
+  id        String  @id @default(cuid())
+  messageId String
+  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  filename  String
+  url       String
+  type      String  // image, document, etc.
+  size      Int?
+  
+  createdAt DateTime @default(now())
+}
+
+// Notificaciones del sistema
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  user      User             @relation(fields: [userId], references: [id])
+  title     String
+  message   String
+  type      NotificationType
+  read      Boolean          @default(false)
+  data      Json?            // Datos adicionales
+  
+  createdAt DateTime         @default(now())
+}
+
+// Tipos de notificación
+enum NotificationType {
+  NEW_ORDER
+  ORDER_UPDATE
+  AUCTION_BID
+  AUCTION_WON
+  NEW_MESSAGE
+  PRODUCT_SOLD
+  REVIEW_RECEIVED
+  SYSTEM_ANNOUNCEMENT
+}
